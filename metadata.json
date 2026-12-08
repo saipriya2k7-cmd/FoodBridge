@@ -1,0 +1,8 @@
+{
+  "name": "FoodBridge",
+  "description": "Bridging the Gap Between Surplus Food and Empty Plates — Food waste reduction and surplus food donation platform connecting Donors, NGOs, and Admins.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

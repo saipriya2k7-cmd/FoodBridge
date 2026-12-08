@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #FFF6EC;
+    background-image:
+      radial-gradient(at 8% 12%, rgba(252, 246, 158, 0.55) 0px, transparent 48%),
+      radial-gradient(at 90% 10%, rgba(243, 160, 110, 0.42) 0px, transparent 46%),
+      radial-gradient(at 85% 88%, rgba(86, 194, 223, 0.28) 0px, transparent 50%),
+      radial-gradient(at 15% 85%, rgba(246, 93, 93, 0.2) 0px, transparent 45%);
+    background-attachment: fixed;
+    color: #1F1D1A;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 8px 32px rgba(31, 29, 26, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.glass-card-strong {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 16px 44px rgba(31, 29, 26, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.glass-input {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(230, 222, 200, 0.9);
+  box-shadow: inset 0 1px 2px rgba(31, 29, 26, 0.04);
+}
+
+.glass-hero {
+  background: linear-gradient(135deg, rgba(243, 160, 110, 0.92) 0%, rgba(235, 139, 62, 0.9) 52%, rgba(246, 93, 93, 0.88) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 14px 36px rgba(235, 139, 62, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.logo-blend {
+  mix-blend-mode: multiply;
+  mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 58%, transparent 94%);
+  -webkit-mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 58%, transparent 94%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

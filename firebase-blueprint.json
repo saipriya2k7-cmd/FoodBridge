@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile for Donors, NGOs, and Admins without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "organizationName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "role": { "type": "string", "enum": ["donor", "ngo", "admin"] },
+        "roles": { "type": "array" },
+        "username": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 25000 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ngoRegistrationId": { "type": "string", "maxLength": 80 },
+        "verificationStatus": { "type": "string", "enum": ["not_applicable", "pending", "verified", "rejected"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "organizationName", "role", "city", "ngoRegistrationId", "verificationStatus", "isActive", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact details readable only by owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "fullAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "fullAddress", "updatedAt"]
+    },
+    "UserRoleCredentials": {
+      "title": "UserRoleCredentials",
+      "description": "Per-role salted PBKDF2 password hashes and usernames readable only by owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorHash": { "type": "string", "maxLength": 200 },
+        "ngoHash": { "type": "string", "maxLength": 200 },
+        "adminHash": { "type": "string", "maxLength": 200 },
+        "donorUsername": { "type": "string", "maxLength": 60 },
+        "ngoUsername": { "type": "string", "maxLength": 60 },
+        "adminUsername": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "donorHash", "ngoHash", "adminHash", "donorUsername", "ngoUsername", "adminUsername", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted registry of administrator UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Authorized admin email address (kept strictly separate from Donor and NGO emails).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "invitedByUid", "createdAt"]
+    },
+    "AdminSlot": {
+      "title": "AdminSlot",
+      "description": "Singleton claim lock identifying the primary Admin UID.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "createdAt"]
+    },
+    "UsedContactHash": {
+      "title": "UsedContactHash",
+      "description": "Irreversible SHA-256 lock preventing Admin and Donor/NGO accounts from sharing the same email or street address.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["email", "address"] },
+        "roleGroup": { "type": "string", "enum": ["community", "admin"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "roleGroup", "ownerUid", "createdAt"]
+    },
+    "FoodDonation": {
+      "title": "FoodDonation",
+      "description": "Surplus food listing posted by a Donor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "donorOrg": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "foodName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "enum": ["Cooked Meals", "Bakery & Bread", "Fresh Produce", "Dairy & Refrigerated", "Packaged & Dry Goods", "Beverages"] },
+        "quantity": { "type": "number" },
+        "quantityUnit": { "type": "string", "enum": ["meals", "kg", "boxes", "liters", "servings"] },
+        "estimatedKg": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 35000 },
+        "locationArea": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "preparedAt": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "expiresAt": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "storageCondition": { "type": "string", "enum": ["Room Temperature", "Refrigerated (2-4°C)", "Frozen (-18°C)", "Keep Hot (>60°C)"] },
+        "allergens": { "type": "string", "maxLength": 200 },
+        "pickupDate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "pickupTimeWindow": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["available", "accepted", "completed", "removed"] },
+        "acceptedRequestId": { "type": "string", "maxLength": 128 },
+        "acceptedNgoId": { "type": "string", "maxLength": 128 },
+        "reportCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "donorId", "donorName", "donorOrg", "foodName", "description",
+        "category", "quantity", "quantityUnit", "estimatedKg", "imageUrl",
+        "locationArea", "city", "preparedAt", "expiresAt", "storageCondition",
+        "allergens", "pickupDate", "pickupTimeWindow", "status",
+        "acceptedRequestId", "acceptedNgoId", "reportCount", "createdAt", "updatedAt"
+      ]
+    },
+    "FoodRequest": {
+      "title": "FoodRequest",
+      "description": "Request by an NGO to claim a food donation and coordinate pickup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "foodName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "donorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorOrg": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "ngoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ngoName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ngoOrg": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "ngoVerified": { "type": "boolean" },
+        "requestedQuantity": { "type": "number" },
+        "quantityUnit": { "type": "string", "enum": ["meals", "kg", "boxes", "liters", "servings"] },
+        "message": { "type": "string", "maxLength": 400 },
+        "proposedPickupTime": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pickupLocation": { "type": "string", "maxLength": 240 },
+        "pickupDate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "pickupTimeWindow": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "donorContactPhone": { "type": "string", "maxLength": 32 },
+        "donorContactName": { "type": "string", "maxLength": 100 },
+        "ngoContactPhone": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "donationId", "foodName", "donorId", "donorOrg", "ngoId", "ngoName",
+        "ngoOrg", "ngoVerified", "requestedQuantity", "quantityUnit", "message",
+        "proposedPickupTime", "pickupLocation", "pickupDate", "pickupTimeWindow",
+        "donorContactPhone", "donorContactName", "ngoContactPhone", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DonationReport": {
+      "title": "DonationReport",
+      "description": "Flagged donation report for Admin moderation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "foodName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "donorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "reason": { "type": "string", "enum": ["Expired or Unsafe Food", "Misleading Quantity", "Invalid Location", "Duplicate Listing", "Other"] },
+        "details": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "donationId", "foodName", "donorId", "reporterId", "reporterName", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "User notification for donation requests, approvals, and verification updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["request", "approval", "rejection", "completed", "verification", "system"] },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "senderId", "title", "message", "type", "relatedId", "isRead", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user profiles (role, org name, city, verification status)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Private PII contact details (email, phone, street address)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin UIDs for role-based security checks."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Authorized admin email addresses for separate Admin login."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AdminSlot" },
+      "description": "Singleton admin slot lock."
+    },
+    "/usedContactHashes/{hashId}": {
+      "schema": { "$ref": "#/entities/UsedContactHash" },
+      "description": "SHA-256 email and street address uniqueness locks separating Admin from Donor/NGO accounts."
+    },
+    "/donations/{donationId}": {
+      "schema": { "$ref": "#/entities/FoodDonation" },
+      "description": "Available, accepted, and completed food donation listings."
+    },
+    "/foodRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FoodRequest" },
+      "description": "NGO food claim requests and post-approval pickup coordination."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DonationReport" },
+      "description": "Reported food donation listings for Admin review."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notifications scoped to recipient userId."
+    }
+  }
+}

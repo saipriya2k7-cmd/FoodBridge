@@ -33,6 +33,7 @@ import {
   getRoleHash,
   getRoleUsername,
   hashRolePassword,
+  hasPendingRedirectAuth,
   saveLoginHint,
   verifyRolePassword,
 } from './utils/roleAuth';
@@ -70,7 +71,7 @@ function FoodBridgeApp() {
   const [switchBusy, setSwitchBusy] = useState(false);
   const [switchError, setSwitchError] = useState('');
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
-  const authFlowInProgressRef = useRef(false);
+  const authFlowInProgressRef = useRef(hasPendingRedirectAuth());
 
   const reportAsyncFirestoreError = useCallback(
     (err: unknown, op: OperationType, path: string | null) => {

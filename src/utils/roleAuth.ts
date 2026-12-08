@@ -201,3 +201,103 @@ export async function getContactHashIds(
   ]);
   return { emailHashId, addrHashId };
 }
+
+export interface PendingRedirectAuth {
+  mode: 'login' | 'signup';
+  role: UserRole;
+  username: string;
+  password: string;
+  saveLoginDetails: boolean;
+  displayName: string;
+  organizationName: string;
+  phone: string;
+  city: string;
+  fullAddress: string;
+  ngoRegistrationId: string;
+  createdAt: number;
+}
+
+const PENDING_REDIRECT_KEY = 'foodbridge_pending_redirect_auth_v1';
+const PENDING_REDIRECT_TTL_MS = 5 * 60 * 1000;
+
+export function isStandaloneDisplayMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const matchStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  const iosStandalone = Boolean(
+    (window.navigator as Navigator & { standalone?: boolean }).standalone
+  );
+  return matchStandalone || iosStandalone;
+}
+
+export function savePendingRedirectAuth(
+  payload: Omit<PendingRedirectAuth, 'createdAt'>
+): void {
+  try {
+    const record: PendingRedirectAuth = {
+      ...payload,
+      createdAt: Date.now(),
+    };
+    window.sessionStorage.setItem(PENDING_REDIRECT_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function hasPendingRedirectAuth(): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REDIRECT_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<PendingRedirectAuth>;
+    if (
+      !parsed ||
+      typeof parsed.createdAt !== 'number' ||
+      Date.now() - parsed.createdAt > PENDING_REDIRECT_TTL_MS
+    ) {
+      window.sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function consumePendingRedirectAuth(): PendingRedirectAuth | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REDIRECT_KEY);
+    window.sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingRedirectAuth>;
+    if (
+      !parsed ||
+      typeof parsed.createdAt !== 'number' ||
+      Date.now() - parsed.createdAt > PENDING_REDIRECT_TTL_MS ||
+      (parsed.mode !== 'login' && parsed.mode !== 'signup') ||
+      (parsed.role !== 'donor' && parsed.role !== 'ngo' && parsed.role !== 'admin') ||
+      typeof parsed.username !== 'string' ||
+      typeof parsed.password !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      mode: parsed.mode,
+      role: parsed.role,
+      username: parsed.username,
+      password: parsed.password,
+      saveLoginDetails: Boolean(parsed.saveLoginDetails),
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      organizationName:
+        typeof parsed.organizationName === 'string' ? parsed.organizationName : '',
+      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      city: typeof parsed.city === 'string' ? parsed.city : '',
+      fullAddress: typeof parsed.fullAddress === 'string' ? parsed.fullAddress : '',
+      ngoRegistrationId:
+        typeof parsed.ngoRegistrationId === 'string' ? parsed.ngoRegistrationId : '',
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}

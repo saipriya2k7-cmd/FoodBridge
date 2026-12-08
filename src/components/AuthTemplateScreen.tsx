@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
-import { User as FirebaseUser, signInWithPopup, signOut } from 'firebase/auth';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  User as FirebaseUser,
+  getRedirectResult,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Trash2 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -11,6 +17,7 @@ import {
 } from '../types';
 import {
   clearAllSavedLoginHints,
+  consumePendingRedirectAuth,
   emailToInviteId,
   getEffectiveRoles,
   getEmailHashId,
@@ -19,9 +26,11 @@ import {
   getRoleUsername,
   getSavedLoginHints,
   hashRolePassword,
+  isStandaloneDisplayMode,
   removeSavedLoginHint,
   SavedLoginHint,
   saveLoginHint,
+  savePendingRedirectAuth,
   verifyRolePassword,
 } from '../utils/roleAuth';
 import { playWrongPasswordSound } from '../utils/sound';
@@ -66,6 +75,44 @@ export function AuthTemplateScreen({
   const [wrongPasswordHighlight, setWrongPasswordHighlight] = useState(false);
   const [releasableAdminUser, setReleasableAdminUser] = useState<FirebaseUser | null>(null);
   const [releasingAdmin, setReleasingAdmin] = useState(false);
+  const redirectHandledRef = useRef(false);
+
+  function formatFirebaseAuthError(error: unknown, fallback: string): string | null {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const msg = error instanceof Error ? error.message : String(error || fallback);
+    if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+      return null;
+    }
+    if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `This domain (${host}) is not authorized for Google Sign-In in Firebase yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (
+      code === 'auth/invalid-action-code' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      msg.toLowerCase().includes('requested action is invalid')
+    ) {
+      return 'Google Sign-In cannot complete inside this mobile Home Screen or embedded browser window. Please open the app link directly in Chrome or Safari and ensure your domain is in Firebase Authorized Domains.';
+    }
+    return msg || fallback;
+  }
+
+  function shouldFallbackToRedirect(error: unknown): boolean {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    return (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      msg.includes('popup-blocked') ||
+      msg.includes('requested action is invalid')
+    );
+  }
 
   React.useEffect(() => {
     if (pendingFirebaseUser) {
@@ -75,6 +122,95 @@ export function AuthTemplateScreen({
       setReleasableAdminUser(null);
     }
   }, [pendingFirebaseUser]);
+
+  useEffect(() => {
+    if (redirectHandledRef.current) return;
+    redirectHandledRef.current = true;
+
+    const pending = consumePendingRedirectAuth();
+    let cancelled = false;
+
+    async function handleReturningRedirect() {
+      if (pending) {
+        setMode(pending.mode);
+        setRole(pending.role);
+        setUsername(pending.username);
+        setPassword(pending.password);
+        setSaveLoginDetails(pending.saveLoginDetails);
+        if (pending.mode === 'signup') {
+          setDisplayName(pending.displayName);
+          setOrganizationName(pending.organizationName);
+          setPhone(pending.phone);
+          setCity(pending.city);
+          setFullAddress(pending.fullAddress);
+          setNgoRegistrationId(pending.ngoRegistrationId);
+        }
+        setSubmitting(true);
+        onAuthFlowChange(true);
+      }
+
+      try {
+        const result = await getRedirectResult(auth);
+        if (cancelled) return;
+
+        if (result?.user && pending) {
+          if (pending.mode === 'login') {
+            await completeLoginWithFirebaseUser(
+              result.user,
+              pending.username,
+              pending.password,
+              pending.role,
+              pending.saveLoginDetails
+            );
+          } else {
+            await saveProfileAndCredentials(
+              result.user,
+              pending.role,
+              pending.username,
+              pending.password,
+              {
+                displayName: pending.displayName,
+                organizationName: pending.organizationName,
+                phone: pending.phone,
+                city: pending.city,
+                fullAddress: pending.fullAddress,
+                ngoRegistrationId: pending.ngoRegistrationId,
+                saveLoginDetails: pending.saveLoginDetails,
+              }
+            );
+          }
+          return;
+        }
+
+        if (pending) {
+          onAuthFlowChange(false);
+          if (auth.currentUser) {
+            await onRegistrationComplete();
+          } else {
+            setErrorMsg(
+              'Phone Home Screen mode blocked Google Sign-In cookies. Please open this app URL directly in Chrome or Safari to sign in.'
+            );
+          }
+        }
+      } catch (error) {
+        if (cancelled) return;
+        onAuthFlowChange(false);
+        const formatted = formatFirebaseAuthError(error, 'Sign-in could not complete.');
+        if (formatted) setErrorMsg(formatted);
+      } finally {
+        if (!cancelled && pending) {
+          onAuthFlowChange(false);
+          setSubmitting(false);
+        }
+      }
+    }
+
+    void handleReturningRedirect();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const roleSavedLogins = savedLogins.filter((hint) => hint.role === role);
 
@@ -169,17 +305,34 @@ export function AuthTemplateScreen({
     user: FirebaseUser,
     targetRole: UserRole,
     cleanUsername: string,
-    rawPassword: string
+    rawPassword: string,
+    overrides?: {
+      displayName?: string;
+      organizationName?: string;
+      phone?: string;
+      city?: string;
+      fullAddress?: string;
+      ngoRegistrationId?: string;
+      saveLoginDetails?: boolean;
+    }
   ) {
-    const cleanName = (displayName || user.displayName || cleanUsername || 'Community Member')
+    const rawDisplayName = overrides?.displayName ?? displayName;
+    const rawOrgName = overrides?.organizationName ?? organizationName;
+    const rawPhone = overrides?.phone ?? phone;
+    const rawCity = overrides?.city ?? city;
+    const rawAddress = overrides?.fullAddress ?? fullAddress;
+    const rawNgoId = overrides?.ngoRegistrationId ?? ngoRegistrationId;
+    const shouldSaveLogin = overrides?.saveLoginDetails ?? saveLoginDetails;
+
+    const cleanName = (rawDisplayName || user.displayName || cleanUsername || 'Community Member')
       .trim()
       .slice(0, 100);
-    const cleanOrg = (organizationName || cleanName).trim().slice(0, 140);
-    const cleanPhone = (phone || '0000000000').trim().slice(0, 32);
-    const cleanCity = (city || 'Local City').trim().slice(0, 80);
-    const cleanAddress = (fullAddress || cleanCity).trim().slice(0, 240);
+    const cleanOrg = (rawOrgName || cleanName).trim().slice(0, 140);
+    const cleanPhone = (rawPhone || '0000000000').trim().slice(0, 32);
+    const cleanCity = (rawCity || 'Local City').trim().slice(0, 80);
+    const cleanAddress = (rawAddress || cleanCity).trim().slice(0, 240);
     const cleanEmail = (user.email || '').trim().slice(0, 160);
-    const cleanNgoId = targetRole === 'ngo' ? ngoRegistrationId.trim().slice(0, 80) : '';
+    const cleanNgoId = targetRole === 'ngo' ? rawNgoId.trim().slice(0, 80) : '';
 
     const [adminAuth, emailHashId] = await Promise.all([
       checkAdminEligibility(user),
@@ -441,7 +594,7 @@ export function AuthTemplateScreen({
 
     try {
       await batch.commit();
-      if (saveLoginDetails) {
+      if (shouldSaveLogin) {
         setSavedLogins(
           saveLoginHint({
             username: cleanUsername,
@@ -456,6 +609,287 @@ export function AuthTemplateScreen({
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
     }
+  }
+
+  async function completeLoginWithFirebaseUser(
+    user: FirebaseUser,
+    cleanUsername: string,
+    rawPassword: string,
+    targetRole: UserRole,
+    shouldSaveLogin: boolean
+  ) {
+    const cleanEmail = (user.email || '').trim();
+    const emailHashId = await getEmailHashId(cleanEmail);
+
+    const [adminAuth, emailHashSnap] = await Promise.all([
+      checkAdminEligibility(user),
+      emailHashId ? getDoc(doc(db, 'usedContactHashes', emailHashId)) : Promise.resolve(null),
+    ]);
+    const emailHashData = emailHashSnap?.exists()
+      ? (emailHashSnap.data() as UsedContactHash)
+      : null;
+
+    if (targetRole === 'admin') {
+      if (!adminAuth.isAuthorizedForNewAdmin) {
+        await signOut(auth);
+        setErrorMsg(
+          'An Admin account already exists under another email. Sign in with that Admin email or ask the Admin to authorize your separate email.'
+        );
+        return;
+      }
+      if (emailHashData?.roleGroup === 'community') {
+        await signOut(auth);
+        setErrorMsg(
+          'This email is already used by a Food Donor or NGO account. Admin must login with a different email address.'
+        );
+        return;
+      }
+    } else {
+      if (adminAuth.isReservedAdmin || emailHashData?.roleGroup === 'admin') {
+        const canReleaseSelf =
+          adminAuth.adminSnap.exists() ||
+          adminAuth.isInvitedAdmin ||
+          adminAuth.isSlotOwner ||
+          emailHashData?.ownerUid === user.uid;
+        if (canReleaseSelf) {
+          setReleasableAdminUser(user);
+          setErrorMsg(
+            `${cleanEmail || 'This email'} currently has an Admin record from an earlier session, so it cannot be used for ${getRoleDisplayLabel(targetRole)} yet.`
+          );
+        } else {
+          await signOut(auth);
+          setErrorMsg(
+            'Admin email addresses cannot be used for Food Donor or NGO login. Please sign in with a different email address.'
+          );
+        }
+        return;
+      }
+    }
+
+    const userRef = doc(db, 'users', user.uid);
+    const credsRef = doc(db, 'users', user.uid, 'private', 'roleCredentials');
+    const [userSnap, credsSnap] = await Promise.all([
+      getDoc(userRef),
+      getDoc(credsRef),
+    ]);
+
+    if (!userSnap.exists()) {
+      setMode('signup');
+      setDisplayName(user.displayName || cleanUsername);
+      setErrorMsg('No account profile found yet. Complete Sign up below to activate your role.');
+      return;
+    }
+
+    const existingProfile = userSnap.data() as UserProfile;
+    const existingRoles = getEffectiveRoles(existingProfile);
+
+    if (
+      targetRole === 'admin' &&
+      (existingProfile.role !== 'admin' ||
+        existingRoles.includes('donor') ||
+        existingRoles.includes('ngo'))
+    ) {
+      await signOut(auth);
+      setErrorMsg(
+        'This email is already registered as a Food Donor or NGO. Admin must login with a different email address.'
+      );
+      return;
+    }
+
+    if (
+      targetRole !== 'admin' &&
+      (existingProfile.role === 'admin' || existingRoles.includes('admin'))
+    ) {
+      setReleasableAdminUser(user);
+      setErrorMsg(
+        `${cleanEmail || 'This email'} currently has an Admin record from an earlier session, so it cannot be used for ${getRoleDisplayLabel(targetRole)} yet.`
+      );
+      return;
+    }
+
+    if (targetRole !== 'admin' && !existingRoles.includes(targetRole)) {
+      await signOut(auth);
+      setMode('signup');
+      setErrorMsg(
+        `Your account does not have a ${getRoleDisplayLabel(targetRole)} login yet. Use Sign up to add ${getRoleDisplayLabel(targetRole)} with its own password.`
+      );
+      return;
+    }
+
+    const creds = credsSnap.exists()
+      ? (credsSnap.data() as UserRoleCredentials)
+      : null;
+    const storedRoleHash = getRoleHash(creds, targetRole);
+    const storedRoleUsername = getRoleUsername(creds, targetRole);
+
+    if (storedRoleHash) {
+      const passwordMatches = await verifyRolePassword(rawPassword, storedRoleHash);
+      const usernameMatches =
+        !storedRoleUsername ||
+        storedRoleUsername.toLowerCase() === cleanUsername.toLowerCase();
+
+      if (!usernameMatches) {
+        await signOut(auth);
+        playWrongPasswordSound();
+        setErrorMsg(
+          `Wrong username for ${getRoleDisplayLabel(targetRole)}. Please check your username and try again.`
+        );
+        return;
+      }
+
+      if (!passwordMatches) {
+        await signOut(auth);
+        playWrongPasswordSound();
+        setWrongPasswordHighlight(true);
+        setErrorMsg(
+          `Wrong password for ${getRoleDisplayLabel(targetRole)}. Please enter the correct password.`
+        );
+        return;
+      }
+    } else {
+      // First-time password setup for an existing role account
+      if (creds && targetRole !== 'admin') {
+        const otherRoles: UserRole[] = (['donor', 'ngo'] as UserRole[]).filter(
+          (r) => r !== targetRole
+        );
+        for (const other of otherRoles) {
+          const otherHash = getRoleHash(creds, other);
+          if (otherHash && (await verifyRolePassword(rawPassword, otherHash))) {
+            await signOut(auth);
+            setErrorMsg(
+              `Please use a different password for ${getRoleDisplayLabel(targetRole)} than your ${getRoleDisplayLabel(other)} password.`
+            );
+            return;
+          }
+        }
+      }
+
+      const newHash = await hashRolePassword(rawPassword);
+      const batch = writeBatch(db);
+      const credsPayload =
+        targetRole === 'admin'
+          ? {
+              uid: user.uid,
+              donorHash: '',
+              ngoHash: '',
+              adminHash: newHash,
+              donorUsername: '',
+              ngoUsername: '',
+              adminUsername: cleanUsername.slice(0, 60),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              uid: user.uid,
+              donorHash: targetRole === 'donor' ? newHash : creds?.donorHash || '',
+              ngoHash: targetRole === 'ngo' ? newHash : creds?.ngoHash || '',
+              adminHash: '',
+              donorUsername:
+                targetRole === 'donor' ? cleanUsername.slice(0, 60) : creds?.donorUsername || '',
+              ngoUsername:
+                targetRole === 'ngo' ? cleanUsername.slice(0, 60) : creds?.ngoUsername || '',
+              adminUsername: '',
+              updatedAt: serverTimestamp(),
+            };
+      if (credsSnap.exists()) {
+        batch.update(credsRef, {
+          donorHash: credsPayload.donorHash,
+          ngoHash: credsPayload.ngoHash,
+          adminHash: credsPayload.adminHash,
+          donorUsername: credsPayload.donorUsername,
+          ngoUsername: credsPayload.ngoUsername,
+          adminUsername: credsPayload.adminUsername,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(credsRef, credsPayload);
+      }
+      await batch.commit();
+    }
+
+    const needsProfileUpdate =
+      existingProfile.role !== targetRole ||
+      existingProfile.username !== cleanUsername ||
+      (targetRole === 'admin' &&
+        (existingRoles.includes('donor') ||
+          existingRoles.includes('ngo') ||
+          !adminAuth.adminSnap.exists() ||
+          !adminAuth.slotSnap.exists()));
+    const needsEmailHash = Boolean(emailHashId && !emailHashSnap?.exists());
+
+    if (needsProfileUpdate || needsEmailHash) {
+      const batch = writeBatch(db);
+      if (needsProfileUpdate) {
+        const nextRoles: UserRole[] =
+          targetRole === 'admin'
+            ? ['admin']
+            : (Array.from(
+                new Set([...existingRoles.filter((r) => r !== 'admin'), targetRole])
+              ).slice(0, 2) as UserRole[]);
+        batch.update(userRef, {
+          role: targetRole,
+          roles: nextRoles,
+          username: cleanUsername.slice(0, 60),
+          verificationStatus:
+            targetRole === 'admin' ? 'not_applicable' : existingProfile.verificationStatus,
+          updatedAt: serverTimestamp(),
+        });
+        if (targetRole === 'admin' && !adminAuth.adminSnap.exists()) {
+          batch.set(doc(db, 'admins', user.uid), {
+            uid: user.uid,
+            email: cleanEmail.slice(0, 160),
+            createdAt: serverTimestamp(),
+          });
+        }
+        if (targetRole === 'admin' && !adminAuth.slotSnap.exists()) {
+          batch.set(doc(db, 'appConfig', 'adminSlot'), {
+            adminUid: user.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+      const targetRoleGroup = targetRole === 'admin' ? 'admin' : 'community';
+      if (needsEmailHash && emailHashId) {
+        batch.set(doc(db, 'usedContactHashes', emailHashId), {
+          id: emailHashId,
+          kind: 'email',
+          roleGroup: targetRoleGroup,
+          ownerUid: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    if (shouldSaveLogin) {
+      setSavedLogins(
+        saveLoginHint({
+          username: cleanUsername,
+          role: targetRole,
+          organizationName: existingProfile.organizationName,
+          displayName: existingProfile.displayName,
+        })
+      );
+    }
+
+    onAuthFlowChange(false);
+    await onRegistrationComplete();
+  }
+
+  async function startGoogleSignInRedirect(pendingMode: 'login' | 'signup') {
+    savePendingRedirectAuth({
+      mode: pendingMode,
+      role,
+      username: username.trim(),
+      password,
+      saveLoginDetails,
+      displayName,
+      organizationName,
+      phone,
+      city,
+      fullAddress,
+      ngoRegistrationId,
+    });
+    await signInWithRedirect(auth, googleProvider);
   }
 
   async function handleLoginSubmit(e: React.FormEvent) {
@@ -473,272 +907,42 @@ export function AuthTemplateScreen({
 
     setSubmitting(true);
     onAuthFlowChange(true);
+    let navigatingForRedirect = false;
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const user = cred.user;
-      const cleanEmail = (user.email || '').trim();
-      const emailHashId = await getEmailHashId(cleanEmail);
-
-      const [adminAuth, emailHashSnap] = await Promise.all([
-        checkAdminEligibility(user),
-        emailHashId ? getDoc(doc(db, 'usedContactHashes', emailHashId)) : Promise.resolve(null),
-      ]);
-      const emailHashData = emailHashSnap?.exists()
-        ? (emailHashSnap.data() as UsedContactHash)
-        : null;
-
-      if (role === 'admin') {
-        if (!adminAuth.isAuthorizedForNewAdmin) {
-          await signOut(auth);
-          setErrorMsg(
-            'An Admin account already exists under another email. Sign in with that Admin email or ask the Admin to authorize your separate email.'
-          );
-          return;
-        }
-        if (emailHashData?.roleGroup === 'community') {
-          await signOut(auth);
-          setErrorMsg(
-            'This email is already used by a Food Donor or NGO account. Admin must login with a different email address.'
-          );
-          return;
-        }
-      } else {
-        if (adminAuth.isReservedAdmin || emailHashData?.roleGroup === 'admin') {
-          const canReleaseSelf =
-            adminAuth.adminSnap.exists() ||
-            adminAuth.isInvitedAdmin ||
-            adminAuth.isSlotOwner ||
-            emailHashData?.ownerUid === user.uid;
-          if (canReleaseSelf) {
-            setReleasableAdminUser(user);
-            setErrorMsg(
-              `${cleanEmail || 'This email'} currently has an Admin record from an earlier session, so it cannot be used for ${getRoleDisplayLabel(role)} yet.`
-            );
-          } else {
-            await signOut(auth);
-            setErrorMsg(
-              'Admin email addresses cannot be used for Food Donor or NGO login. Please sign in with a different email address.'
-            );
-          }
-          return;
-        }
-      }
-
-      const userRef = doc(db, 'users', user.uid);
-      const credsRef = doc(db, 'users', user.uid, 'private', 'roleCredentials');
-      const [userSnap, credsSnap] = await Promise.all([
-        getDoc(userRef),
-        getDoc(credsRef),
-      ]);
-
-      if (!userSnap.exists()) {
-        setMode('signup');
-        setDisplayName(user.displayName || cleanUsername);
-        setErrorMsg('No account profile found yet. Complete Sign up below to activate your role.');
+      if (isStandaloneDisplayMode()) {
+        navigatingForRedirect = true;
+        await startGoogleSignInRedirect('login');
         return;
       }
 
-      const existingProfile = userSnap.data() as UserProfile;
-      const existingRoles = getEffectiveRoles(existingProfile);
-
-      if (
-        role === 'admin' &&
-        (existingProfile.role !== 'admin' ||
-          existingRoles.includes('donor') ||
-          existingRoles.includes('ngo'))
-      ) {
-        await signOut(auth);
-        setErrorMsg(
-          'This email is already registered as a Food Donor or NGO. Admin must login with a different email address.'
-        );
-        return;
-      }
-
-      if (
-        role !== 'admin' &&
-        (existingProfile.role === 'admin' || existingRoles.includes('admin'))
-      ) {
-        setReleasableAdminUser(user);
-        setErrorMsg(
-          `${cleanEmail || 'This email'} currently has an Admin record from an earlier session, so it cannot be used for ${getRoleDisplayLabel(role)} yet.`
-        );
-        return;
-      }
-
-      if (role !== 'admin' && !existingRoles.includes(role)) {
-        await signOut(auth);
-        setMode('signup');
-        setErrorMsg(
-          `Your account does not have a ${getRoleDisplayLabel(role)} login yet. Use Sign up to add ${getRoleDisplayLabel(role)} with its own password.`
-        );
-        return;
-      }
-
-      const creds = credsSnap.exists()
-        ? (credsSnap.data() as UserRoleCredentials)
-        : null;
-      const storedRoleHash = getRoleHash(creds, role);
-      const storedRoleUsername = getRoleUsername(creds, role);
-
-      if (storedRoleHash) {
-        const passwordMatches = await verifyRolePassword(password, storedRoleHash);
-        const usernameMatches =
-          !storedRoleUsername ||
-          storedRoleUsername.toLowerCase() === cleanUsername.toLowerCase();
-
-        if (!usernameMatches) {
-          await signOut(auth);
-          playWrongPasswordSound();
-          setErrorMsg(
-            `Wrong username for ${getRoleDisplayLabel(role)}. Please check your username and try again.`
-          );
+      let cred;
+      try {
+        cred = await signInWithPopup(auth, googleProvider);
+      } catch (popupErr) {
+        if (shouldFallbackToRedirect(popupErr)) {
+          navigatingForRedirect = true;
+          await startGoogleSignInRedirect('login');
           return;
         }
-
-        if (!passwordMatches) {
-          await signOut(auth);
-          playWrongPasswordSound();
-          setWrongPasswordHighlight(true);
-          setErrorMsg(
-            `Wrong password for ${getRoleDisplayLabel(role)}. Please enter the correct password.`
-          );
-          return;
-        }
-      } else {
-        // First-time password setup for an existing role account
-        if (creds && role !== 'admin') {
-          const otherRoles: UserRole[] = (['donor', 'ngo'] as UserRole[]).filter(
-            (r) => r !== role
-          );
-          for (const other of otherRoles) {
-            const otherHash = getRoleHash(creds, other);
-            if (otherHash && (await verifyRolePassword(password, otherHash))) {
-              await signOut(auth);
-              setErrorMsg(
-                `Please use a different password for ${getRoleDisplayLabel(role)} than your ${getRoleDisplayLabel(other)} password.`
-              );
-              return;
-            }
-          }
-        }
-
-        const newHash = await hashRolePassword(password);
-        const batch = writeBatch(db);
-        const credsPayload =
-          role === 'admin'
-            ? {
-                uid: user.uid,
-                donorHash: '',
-                ngoHash: '',
-                adminHash: newHash,
-                donorUsername: '',
-                ngoUsername: '',
-                adminUsername: cleanUsername.slice(0, 60),
-                updatedAt: serverTimestamp(),
-              }
-            : {
-                uid: user.uid,
-                donorHash: role === 'donor' ? newHash : creds?.donorHash || '',
-                ngoHash: role === 'ngo' ? newHash : creds?.ngoHash || '',
-                adminHash: '',
-                donorUsername:
-                  role === 'donor' ? cleanUsername.slice(0, 60) : creds?.donorUsername || '',
-                ngoUsername:
-                  role === 'ngo' ? cleanUsername.slice(0, 60) : creds?.ngoUsername || '',
-                adminUsername: '',
-                updatedAt: serverTimestamp(),
-              };
-        if (credsSnap.exists()) {
-          batch.update(credsRef, {
-            donorHash: credsPayload.donorHash,
-            ngoHash: credsPayload.ngoHash,
-            adminHash: credsPayload.adminHash,
-            donorUsername: credsPayload.donorUsername,
-            ngoUsername: credsPayload.ngoUsername,
-            adminUsername: credsPayload.adminUsername,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          batch.set(credsRef, credsPayload);
-        }
-        await batch.commit();
+        throw popupErr;
       }
 
-      const needsProfileUpdate =
-        existingProfile.role !== role ||
-        existingProfile.username !== cleanUsername ||
-        (role === 'admin' &&
-          (existingRoles.includes('donor') ||
-            existingRoles.includes('ngo') ||
-            !adminAuth.adminSnap.exists() ||
-            !adminAuth.slotSnap.exists()));
-      const needsEmailHash = Boolean(emailHashId && !emailHashSnap?.exists());
-
-      if (needsProfileUpdate || needsEmailHash) {
-        const batch = writeBatch(db);
-        if (needsProfileUpdate) {
-          const nextRoles: UserRole[] =
-            role === 'admin'
-              ? ['admin']
-              : (Array.from(
-                  new Set([...existingRoles.filter((r) => r !== 'admin'), role])
-                ).slice(0, 2) as UserRole[]);
-          batch.update(userRef, {
-            role,
-            roles: nextRoles,
-            username: cleanUsername.slice(0, 60),
-            verificationStatus:
-              role === 'admin' ? 'not_applicable' : existingProfile.verificationStatus,
-            updatedAt: serverTimestamp(),
-          });
-          if (role === 'admin' && !adminAuth.adminSnap.exists()) {
-            batch.set(doc(db, 'admins', user.uid), {
-              uid: user.uid,
-              email: cleanEmail.slice(0, 160),
-              createdAt: serverTimestamp(),
-            });
-          }
-          if (role === 'admin' && !adminAuth.slotSnap.exists()) {
-            batch.set(doc(db, 'appConfig', 'adminSlot'), {
-              adminUid: user.uid,
-              createdAt: serverTimestamp(),
-            });
-          }
-        }
-        const targetRoleGroup = role === 'admin' ? 'admin' : 'community';
-        if (needsEmailHash && emailHashId) {
-          batch.set(doc(db, 'usedContactHashes', emailHashId), {
-            id: emailHashId,
-            kind: 'email',
-            roleGroup: targetRoleGroup,
-            ownerUid: user.uid,
-            createdAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
-      }
-
-      if (saveLoginDetails) {
-        setSavedLogins(
-          saveLoginHint({
-            username: cleanUsername,
-            role,
-            organizationName: existingProfile.organizationName,
-            displayName: existingProfile.displayName,
-          })
-        );
-      }
-
-      onAuthFlowChange(false);
-      await onRegistrationComplete();
+      await completeLoginWithFirebaseUser(
+        cred.user,
+        cleanUsername,
+        password,
+        role,
+        saveLoginDetails
+      );
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Sign-in failed.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorMsg(msg);
-      }
+      navigatingForRedirect = false;
+      const formatted = formatFirebaseAuthError(error, 'Sign-in failed.');
+      if (formatted) setErrorMsg(formatted);
     } finally {
-      onAuthFlowChange(false);
-      setSubmitting(false);
+      if (!navigatingForRedirect) {
+        onAuthFlowChange(false);
+        setSubmitting(false);
+      }
     }
   }
 
@@ -771,11 +975,26 @@ export function AuthTemplateScreen({
 
     setSubmitting(true);
     onAuthFlowChange(true);
+    let navigatingForRedirect = false;
     try {
       let currentUser = pendingFirebaseUser || auth.currentUser;
       if (!currentUser) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        currentUser = cred.user;
+        if (isStandaloneDisplayMode()) {
+          navigatingForRedirect = true;
+          await startGoogleSignInRedirect('signup');
+          return;
+        }
+        try {
+          const cred = await signInWithPopup(auth, googleProvider);
+          currentUser = cred.user;
+        } catch (popupErr) {
+          if (shouldFallbackToRedirect(popupErr)) {
+            navigatingForRedirect = true;
+            await startGoogleSignInRedirect('signup');
+            return;
+          }
+          throw popupErr;
+        }
       }
       if (!currentUser) {
         throw new Error('Authentication was cancelled.');
@@ -783,13 +1002,14 @@ export function AuthTemplateScreen({
 
       await saveProfileAndCredentials(currentUser, role, cleanUsername, password);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Registration failed.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorMsg(msg);
-      }
+      navigatingForRedirect = false;
+      const formatted = formatFirebaseAuthError(error, 'Registration failed.');
+      if (formatted) setErrorMsg(formatted);
     } finally {
-      onAuthFlowChange(false);
-      setSubmitting(false);
+      if (!navigatingForRedirect) {
+        onAuthFlowChange(false);
+        setSubmitting(false);
+      }
     }
   }
 
